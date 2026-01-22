@@ -1,0 +1,1150 @@
+---
+ # title: "IMC Analysis of DPP Inhibition on Murine PDAC TME". This script was developed in conjunction with Rob Suter. 
+ #This work follows the IMC framework developed by the Bodenmillaer group (https://bodenmillergroup.github.io/IMCDataAnalysis/)
+ #This work is also based on the work of Zoe Malchiodi that was used for human PDAC IMC analysis. It can be found here: https://github.com/Weiner-Lab/NaturalKillerCells_PDAC.git
+ #.csv files containing TMA Data that has been processed using the Steinbock framework can be found here: https://github.com/Weiner-Lab/MouseIMCAnalysis
+  
+---
+  #knitr::opts_chunk$set(echo = TRUE)
+
+---
+#{r load libraries required for analysis}
+library(tidyverse)
+library(Seurat)
+library(imcRtools)
+library(SpatialExperiment)
+library(SingleCellExperiment)
+library(imcExperiment)
+library(cytomapper)
+library(dittoSeq)
+library(viridis)
+library(cowplot)
+library(ggforce)
+library(ComplexHeatmap)
+library(circlize)
+library(CellChat)
+library(scuttle)
+library(RColorBrewer)
+library(scales)
+library(CytoTRACE)
+library(clustree)
+library(mixtools)
+library(readr)
+library(tidyr)
+library(plyr)
+library(dplyr)
+library(PupillometryR)
+library(reshape2)
+library(pals)
+library(ggplot2)
+library(Hmisc)
+library(ggiraphExtra)
+library(diffcyt)
+library(ggpubr)
+library(multcomp)
+library(sf)
+library(clusterSim)
+library(stringr)
+library(igraph)
+library(readxl)
+library(packcircles)
+library(gridExtra)
+library(limma)
+library(qgraph)
+library(flowCore)
+library(data.table)
+library(ggraph)
+library(readxl)
+library (SeuratObject)
+library(Seurat)
+library(cowplot)
+library(future)
+library(clustree)
+library(dittoSeq)
+library(Seurat)
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+library(ggpubr)
+library(rstatix)
+library(ComplexHeatmap)
+library(circlize)
+library(RColorBrewer)
+library(viridis)
+library(scales)
+
+
+sessionInfo()
+
+options(future.globals.maxSize = 3e9)
+
+#1 The first part of this R Script is loading the data into R. 
+#The data was preprocessed using the Steinbock Framework (Bodenmiller Group) and is in a .csv format. 
+#When analyzing, all the data was found in folder "Raw_Data" and then categorized by subfolders. 
+
+# --- 1. Configuration ---
+# Define the path to the main data directory.
+# This assumes your R session's working directory contains "Raw_Data".
+# If not, provide the full path, e.g., "C:/Users/YourUser/Documents/Project/Raw_Data".
+base_dir <- "Raw_Data"
+
+# Define the names of the subdirectories you want to process.
+tma_folders <- c("1A", "1B", "2A", "2B", "3A", "3B")
+
+# --- 2. Construct File Paths ---
+# This command programmatically creates the full path for each CSV file.
+file_paths <- file.path(base_dir, tma_folders, paste0(tma_folders, "_objects.csv"))
+file_paths
+
+# --- 3. Load Data using lapply ---
+# 'lapply' iterates through each path in 'file_paths' and applies the 'read.csv' function.
+
+all_tma_data <- lapply(file_paths, function(path) {
+  tryCatch({
+    read.csv(path)
+  }, error = function(e) {
+    # Print a warning message if a file can't be read and return NULL.
+    warning(paste("Could not read file:", path, "\nError:", e$message))
+    return(NULL)
+  })
+})
+
+# --- 4. Assign Names to the List ---
+names(all_tma_data) <- tma_folders
+
+# --- 5. Create newImageID Column and TMA_ID column ---
+# Loop through each data frame and corresponding folder name
+# to build IDs that match the tumorMeta$Image_Name format:
+# e.g., "Alex_PancreasTMA_final_3b_s0_a29_ac"
+
+all_tma_data <- mapply(function(df, tma_name) {
+  if (!is.null(df) && "Image" %in% colnames(df)) {
+    
+    # Extract the trailing numeric portion from the filename
+    trailing_num <- sub(".*_(\\d+)\\.tiff$", "\\1", df$Image)
+    trailing_num_numeric <- as.numeric(trailing_num)
+    
+    # Construct newImageID
+    df$newImageID <- paste0("Alex_PancreasTMA_final_",
+                            tolower(tma_name),
+                            "_s0_a",
+                            trailing_num_numeric,
+                            "_ac")
+    
+    # 🔹 Add TMA column using the list name
+    df$TMA <- tma_name
+  }
+  
+  return(df)
+}, all_tma_data, names(all_tma_data), SIMPLIFY = FALSE)
+
+# --- 6 & 7. Verification and Merge Metadata (No Subsetting) ---
+
+library(readxl)  # Ensure read_xlsx works
+
+
+# Load tumor metadata
+fileInfo <- read_xlsx(path = "TMA_metadata_11262025.xlsx") # UPDATE PATH IF NEEDED
+library(janitor)
+fileInfo <- janitor::clean_names(fileInfo)
+colnames(fileInfo)
+
+tumorMeta <- fileInfo[fileInfo$treatment%in% c("KC", "1G244+PD1", "701+PD1", 
+                                                "Sitagliptin+PD1", "PBS", 
+                                                "701+PD1 R", "Naive", "PD1", "701"), ]
+
+# Print loaded TMA names
+cat("Successfully loaded and processed the following data frames:\n")
+print(names(all_tma_data))
+
+# Display head of 1A to check newImageID and TMA
+cat("\nHead of 1A data with newImageID column and TMA column:\n")
+if (!is.null(all_tma_data$`1A`)) {
+  print(head(all_tma_data$`1A`))
+}
+
+# --- Intersection Test (optional) ---
+matches_1A <- intersect(all_tma_data$`1A`$newImageID, tumorMeta$image_name)
+cat("\nNumber of matching Image IDs in 1A:", length(matches_1A), "\n")
+
+# --- Merge Metadata WITHOUT Subsetting ---
+# Keep all rows for now; metadata columns are added for later filtering/analysis
+ToAnalyze <- Map(function(df, folder_name) {
+  if (!is.null(df) && "newImageID" %in% colnames(df)) {
+    cat("Processing TMA", folder_name, "...\n")
+    
+    # Merge with metadata
+    df_merged <- merge(df, tumorMeta, by.x = "newImageID", by.y = "image_name", all.x = TRUE)
+    
+    # 🔹 Add TMA_ID column from folder name
+    df_merged$TMA_ID <- folder_name
+    
+    # Create unique cell IDs
+    df_merged$uniqueCell <- paste(df_merged$newImageID, df_merged$Object, sep = "_")
+    
+    return(df_merged)
+  } else {
+    warning(paste("Skipping", folder_name, "- missing or invalid data frame"))
+    return(NULL)
+  }
+}, all_tma_data, names(all_tma_data))
+
+
+# Optional: check row counts for each TMA after merging
+cat("\nRow counts after merging metadata (no subsetting):\n")
+print(lapply(ToAnalyze, nrow))
+
+#--- 8. Create uniqueCell Identifiers ---
+ToAnalyze <- lapply(ToAnalyze, function(df) {
+  if(!is.null(df)) {
+    df$uniqueCell <- paste(df$newImageID, df$Object, sep = "_")
+  }
+  return(df)
+})
+
+# --- 9. Define Features to Keep ---
+features_to_keep <- c("CD45", "aSMA", "CD68", "Vimentin",
+                      "NKp46", "TGFbeta1", "CD20", "CD16", "Pankeratin", "CD11b", "FN1",
+                      "CXCR3", "DPP8", "CD44", "CXCL9", "FoxP3", "CD4", "ECadherin",
+                      "PD1", "DPP4", "NK1.1", "CD8", "IL18", "PDL1", "DPP9",
+                      "F480", "GranzymeB", "Ki67", "CollagentypeI", "CD3", "CD69", "Clcasp3", "CD107a",
+                      "CXCL10","FAP","Perforin","DNA1","DNA2") # remember to exclude DNA from clustering & integration 
+pca_features <- features_to_keep[-(which(features_to_keep %in% c("DNA1", "DNA2")))]
+
+# --- 10. Subset Features and Transpose ---
+final_list <- lapply(ToAnalyze, function(df) {
+  if(!is.null(df)) {
+    rownames(df) <- df$uniqueCell
+    
+    # Ensure all features_to_keep are present
+    features_present <- intersect(features_to_keep, colnames(df))
+    features_missing <- setdiff(features_to_keep, colnames(df))
+    
+    # Subset the existing features
+    subset_df <- df[, features_present, drop = FALSE]
+    
+    # Add missing features as zeros
+    if(length(features_missing) > 0){
+      zero_matrix <- matrix(0, nrow = nrow(df), ncol = length(features_missing))
+      colnames(zero_matrix) <- features_missing
+      subset_df <- cbind(subset_df, zero_matrix)
+    }
+    
+    # Reorder columns to match features_to_keep
+    subset_df <- subset_df[, features_to_keep]
+    
+    # Transpose so rows = features, cols = cells
+    transposed_df <- as.data.frame(t(subset_df))
+    
+    return(transposed_df)
+  } else {
+    return(NULL)
+  }
+})
+
+# --- 11. Check Results ---
+cat("\nLoaded TMAs and final transposed feature matrices:\n")
+print(names(final_list))
+lapply(final_list, dim)  # rows = features, cols = unique cells
+
+# Example: access TMA_1 final matrix
+head(final_list$`1A`)
+
+# Check TMA column for each TMA
+lapply(ToAnalyze, function(df) {
+  if(!is.null(df)) {
+    unique(df$TMA_ID)  # or df$TMA if using that column
+  }
+})
+
+# Save checkpoint. After every block create a checkpoint that can be accessed in case script crashes.
+save.image(file = "analysis_checkpoint_1.RData")
+
+load("analysis_checkpoint_1_new.RData")
+
+
+# ------------------------------------------------------------------------------ 
+  
+  
+  
+# 2. QC BLOCK. This block is a quality control step to ensure all cells used for downstream analysis express DNA and protein markers. 
+# ------------------------------
+# ------------------------------
+# QC BLOCK - DNA + Protein Filter
+# ------------------------------
+
+min_total_signal <- 10
+max_total_signal <- 1e5
+
+dna_markers <- c("DNA1", "DNA2")
+protein_markers <- setdiff(features_to_keep, dna_markers)
+
+final_list_qc <- lapply(final_list, function(expr){
+  
+  # 1️⃣ Total signal per cell
+  total_signal <- colSums(expr)
+  
+  # 2️⃣ DNA markers expressed?
+  dna_expressed <- colSums(expr[dna_markers, , drop=FALSE] > 0) == length(dna_markers)
+  
+  # 3️⃣ At least one protein marker expressed?
+  protein_expressed <- colSums(expr[protein_markers, , drop=FALSE] > 0) >= 1
+  
+  # 4️⃣ Combine filters with total signal thresholds
+  keep_cells <- (total_signal >= min_total_signal) &
+    (total_signal <= max_total_signal) &
+    dna_expressed &
+    protein_expressed
+  
+  expr_qc <- expr[, keep_cells, drop=FALSE]
+  
+  # 5️⃣ Remove markers with zero variance across remaining cells
+  zero_var_markers <- rownames(expr_qc)[apply(expr_qc, 1, var) == 0]
+  if(length(zero_var_markers) > 0){
+    expr_qc <- expr_qc[!rownames(expr_qc) %in% zero_var_markers, , drop=FALSE]
+  }
+  
+  return(expr_qc)
+})
+
+# Save QCed list
+save(final_list_qc, file="final_list_qc.RData")
+
+# ------------------------------
+# Check number of cells retained per TMA
+# ------------------------------
+cat("\nNumber of cells per TMA after QC:\n")
+cell_counts_qc <- sapply(final_list_qc, ncol)
+print(cell_counts_qc)
+
+cat("\nTotal number of cells after QC:\n")
+print(sum(cell_counts_qc))
+
+# Optional: comparison with pre-QC
+cat("\n--- Comparison (Before vs After QC) ---\n")
+cell_counts_before <- sapply(final_list, ncol)
+qc_summary <- data.frame(
+  TMA = names(final_list),
+  Before_QC = cell_counts_before,
+  After_QC = cell_counts_qc,
+  Percent_Retained = round((cell_counts_qc / cell_counts_before) * 100, 1)
+)
+print(qc_summary)
+
+
+# ------------------------------------------------------------------------------ 
+
+#3. Normalization Block. A seurat v5 object will now be created and the data normalized. We used Arcsinh normalization. 
+
+# ------------------------------
+# 3a. Arcsinh normalization
+# ------------------------------
+final_list_asinh <- lapply(final_list_qc, function(x) asinh(x / 1)) #Bodenmiller group recommends 1
+save(final_list_asinh, file="final_list_asinh.RData")
+
+
+# ------------------------------
+# ------------------------------
+# 1. Create Seurat objects for arcsinh-normalized data
+# ------------------------------
+seurat_list_asinh <- lapply(seq_along(final_list_asinh), function(i) {
+  expr <- as.matrix(final_list_asinh[[i]])
+  seurat_obj <- CreateSeuratObject(counts = expr)
+  
+  # Fill 'data' slot with normalized counts (already arcsinh)
+  seurat_obj[["RNA"]] <- SetAssayData(
+    seurat_obj[["RNA"]],
+    slot = "data",
+    new.data = expr
+  )
+  
+  # Add metadata from merged data
+  df_meta <- ToAnalyze[[i]]
+  seurat_obj$TMA <- df_meta$TMA_ID
+  seurat_obj$ImageId <- df_meta$newImageID
+  
+  # Additional metadata columns
+  extra_cols <- c("sex", "tumor_type_mt3_2d_or_other", "tumor_or_normal", "treatment", 
+                  "tumor_size_g", "age_at_treatment_start_weeks",
+                  "treatment_duration_weeks",
+                  "tumor_size_when_treatment_started_1_week_or_2_weeks")
+  extra_cols_present <- intersect(extra_cols, colnames(df_meta))
+  
+  for(col in extra_cols_present) {
+    seurat_obj[[col]] <- df_meta[[col]]
+  }
+  
+  return(seurat_obj)
+})
+
+# Name list by TMA
+names(seurat_list_asinh) <- names(final_list_asinh)
+
+
+# ------------------------------
+# 3b. Quick checks
+# ------------------------------
+cat("\nNumber of cells per TMA (arcsinh):\n")
+sapply(seurat_list_asinh, ncol)
+
+# Inspect metadata
+head(seurat_list_asinh$`3B`@meta.data)
+
+# Check unique TMA assignments per TMA
+lapply(seurat_list_asinh, function(obj) unique(obj$TMA))
+
+# Optional: check number of cells per TMA as a check
+sapply(seurat_list_asinh, function(obj) ncol(obj))
+  
+
+
+# ------------------------------------------------------------------------------ 
+
+#4. DATA VISUALIZATION. Data was now visualized prior to integration 
+
+# Enable parallel processing to increase speed. This is dependent on your workstation. 
+library(future)
+plan("multicore", workers = 4)  # set to number of CPU cores you have, e.g., 4, 8, 16, 32, 64
+options(future.globals.maxSize = 10 * 1024^3)  # increase memory limit if you workstation can handle it (10GB example)
+
+
+# Choose which normalized Seurat list to visualize
+seurat_list_to_plot <- seurat_list_asinh
+
+# Merge all TMAs temporarily for a combined overview
+combined_seur <- merge(
+  x = seurat_list_to_plot[[1]],
+  y = seurat_list_to_plot[2:length(seurat_list_to_plot)]
+)
+
+# Downsample for plotting to avoid memory issues. 100k was chosen here but can further be scaled down if needed.
+max_cells_plot <- 100000
+if(ncol(combined_seur) > max_cells_plot){
+  set.seed(123)
+ combined_seur <- subset(combined_seur, cells = sample(colnames(combined_seur), max_cells_plot))
+}
+
+# ------------------------------
+# PCA and variable features
+# ------------------------------
+combined_seur <- FindVariableFeatures(combined_seur)
+combined_seur <- ScaleData(combined_seur, verbose = FALSE)
+combined_seur <- RunPCA(combined_seur, features = c(pca_features), # PCA on markers excluding DNA. 
+                        approx = FALSE, verbose = FALSE)
+
+# Check elbow plot
+ElbowPlot(combined_seur)
+
+# ------------------------------
+# Neighbors, clusters, and UMAP
+# ------------------------------
+combined_seur <- FindNeighbors(combined_seur, reduction = "pca", dims = 1:20)
+combined_seur <- FindClusters(combined_seur)
+combined_seur <- RunUMAP(combined_seur, dims = 1:20, n.components = 2, n.neighbors = 30L, min.dist = 0.005) # lowering n.neighbors may improve local structure, # lower min.dist (0.001) might also help
+
+
+# ------------------------------
+# DimPlots for clusters, ImageId, and TMA
+# ------------------------------
+umap_clusters <- DimPlot(combined_seur, reduction = "umap", group.by = "seurat_clusters", label = TRUE) + ggtitle("Clusters(100k)") + NoLegend()
+umap_tma  <- DimPlot(combined_seur, reduction = "umap", group.by = "TMA", label = FALSE) + ggtitle("TMA(100k)") 
+umap_treatment  <- DimPlot(combined_seur, reduction = "umap", group.by = "treatment", label = FALSE) + ggtitle("Treatment(100k)") 
+
+# ------------------------------
+# Plot side by side
+# ------------------------------
+plot_grid(plotlist = list(umap_clusters), labels = "AUTO", ncol = 1)
+plot_grid(plotlist = list(umap_tma), labels = "AUTO", ncol = 1)
+plot_grid(plotlist = list(umap_treatment), labels = "AUTO", ncol = 1)
+
+# Save checkpoint
+save.image(file = "analysis_checkpoint_2.RData")
+
+load("analysis_checkpoint_2.RData") 
+
+
+# ------------------------------------------------------------------------------ 
+#5. INTEGRATION. Data will now be integrated using a Seurat v5 workflow. 
+
+
+run_integration <- function(seurat_list_input) {
+  
+  # 1. Add TMA metadata 
+  seurat_list_input <- Map(function(seurat_obj, tma_name) {
+    if (!is.null(seurat_obj)) {
+      seurat_obj$TMA <- tma_name
+    }
+    return(seurat_obj)
+  }, seurat_list_input, names(seurat_list_input))
+  
+
+  # 2. Merge  
+  integrated_seurat <- merge(
+    x = seurat_list_input[[1]],
+    y = seurat_list_input[2:length(seurat_list_input)]
+  )
+  
+  # 3. Prepare for IMC Analysis
+  VariableFeatures(integrated_seurat) <- rownames(integrated_seurat)
+
+  n_markers <- length(rownames(integrated_seurat))
+  safe_npcs <- min(n_markers - 2, 30)
+  
+  # 4. Scale & PCA on the Merged Object
+  integrated_seurat <- ScaleData(integrated_seurat, verbose = FALSE)
+  integrated_seurat <- RunPCA(integrated_seurat, features = c(pca_features), # markers excluding DNA
+                              npcs = safe_npcs, verbose = FALSE)
+  
+  # 5. Run IntegrateLayers
+  integrated_seurat <- IntegrateLayers(
+    object = integrated_seurat,
+    method = RPCAIntegration,      # You can use RPCAIntegration or CCAIntegration. RPCA was used here
+    orig.reduction = "pca",       
+    new.reduction = "integrated.pca", 
+    verbose = TRUE
+  )
+  
+  # 6. Join Layers
+  integrated_seurat <- JoinLayers(integrated_seurat)
+  
+  return(integrated_seurat)
+}
+
+# Run
+integrated_asinh <- run_integration(seurat_list_asinh)
+
+
+
+save.image(file = "analysis_checkpoint_3.RData")
+
+load("analysis_checkpoint_3.RData")
+
+
+# ------------------------------------------------------------------------------ 
+#6. POST-INTEGRATION VISUALIZATION. 
+
+
+# 1. Use the full integrated object
+integrated_vis <- integrated_asinh   
+
+# 2. Define phenotype markers. These markers were used for phenotyping seurat clusters. 
+phenotype_markers <- c(
+  "CD45","aSMA","CD68","Vimentin","NKp46","CD20","CD16",
+  "Pankeratin","CD11b","CD44","CD4","Ecadherin","NK1.1",
+  "CD8","F480","CD3","FAP","DNA1","DNA2"
+)
+phenotype_markers <- phenotype_markers[phenotype_markers %in% rownames(integrated_vis)]
+
+# Check what reductions exist. This ensures that the PCA reduction exists.
+Reductions(integrated_vis)
+
+
+# 3. Choose the PCA reduction
+red_use <- if ("integrated.pca" %in% Reductions(integrated_vis)) "integrated.pca" else "pca"
+
+n_pcs <- min(30, ncol(Embeddings(integrated_vis, red_use)))
+n_pcs
+
+
+# 4. Run UMAP
+integrated_vis <- RunUMAP(
+  integrated_vis,
+  reduction = red_use,
+  dims = 1:n_pcs,
+  min.dist = 0.005,
+  n.neighbors = 5
+)
+
+# 5. Plot
+library(cowplot)
+umap_tma <- DimPlot(integrated_vis, reduction = "umap", group.by = "TMA") +
+  ggtitle("TMA (Integrated)") + NoLegend()
+
+umap_treatment <- DimPlot(integrated_vis, reduction = "umap", group.by = "treatment") +
+  ggtitle("Treatment (Integrated)") 
+
+plot_grid(umap_treatment, umap_tma, labels = "AUTO", ncol = 2)
+
+
+# 6. After batch check: Find neighbors and multi-resolution clustering
+integrated_vis <- FindNeighbors(integrated_vis, dims = 1:n_pcs, reduction = "integrated.pca")
+
+# Multi-resolution clustering
+resolutions_asinh <- seq(0.1, 0.6, by = 0.05)
+for(res in resolutions_asinh){
+  integrated_vis <- FindClusters(integrated_vis, resolution = res)
+  cat("Clustering completed for resolution =", res, "\n")
+}
+
+# Clustree visualization
+res_cols <- grep("^RNA_snn_res\\.", colnames(integrated_vis@meta.data), value = TRUE)
+
+for (col in res_cols) {
+  integrated_vis@meta.data[[col]] <- as.integer(as.character(integrated_vis@meta.data[[col]]))
+}
+
+clustree(integrated_vis, prefix = "RNA_snn_res.")
+
+DimPlot(integrated_vis, group.by = "RNA_snn_res.0.35") #A clustering resolution of 0.35 was found to give the best resolution for this dataset. 
+
+
+
+save.image(file ="analysis_checkpoint_4.RData")
+
+load("analysis_checkpoint_4.RData")
+
+
+# ------------------------------------------------------------------------------ 
+#7. LABELLING CLUSTERS. Based on expression of cell type specific markers in each cluster, clusters will be labelled. 
+#Clusters that exhibited biologically incompatible markers were labled as "Artifact" and excluded from downstream analysis.
+
+DimPlot(integrated_vis, group.by  = "RNA_snn_res.0.35", label = T, split.by = "treatment" )
+DimPlot(integrated_vis, group.by  = "RNA_snn_res.0.35", label = T)
+VlnPlot(integrated_vis, features = c("aSMA", "FAP", "CollagentypeI"), pt.size = 0, group.by = "RNA_snn_res.0.35", ncol = 3) #these features can be changed for any specific marker from the panel. 
+
+############################################
+#Vlnplot used to see expression of all markers for each cluster. Subset by specific markers to get better clarity has done above
+VlnPlot(integrated_vis, features = rownames(integrated_vis), group.by = "RNA_snn_res.0.35", pt.size = 0)
+
+levels(integrated_vis)
+Idents(integrated_vis) <- integrated_vis$RNA_snn_res.0.35
+
+Idents(integrated_vis) <- "RNA_snn_res.0.35"
+
+new_idents <- c(
+  "0" = "Epithelial",
+  "1" = "Epithelial",
+  "2" = "Stromal/ECM",
+  "3" = "Macrophage",
+  "4" = "Epithelial (proliferative)", 
+  "5" = "Myeloid", 
+  "6" = "Macrophage",
+  "7" = "Macrophage", 
+  "8" = "Artifact", 
+  "9" = "Epithelial (apoptotic)",
+  "10" = "Artifact",
+  "11" = "T Cells",
+  "12" = "CD8 T Cells",
+  "13" = "Artifact", 
+  "14" = "NK Cells", 
+  "15" = "Artifact", 
+  "16" = "DPP4+",
+  "17" = "DPP8+",
+  "18" = "Stromal/ECM",
+  "19" = "Myeloid",
+  "20" = "Myeloid", 
+  "21" = "Artifact",
+  "22" = "TRegs", 
+  "23" = "Epithelial", 
+  "24" = "Epithelial" 
+)
+
+
+integrated_vis <- RenameIdents(integrated_vis, new_idents)
+
+DimPlot(integrated_vis, reduction = "umap", label = TRUE)
+levels(integrated_vis)
+
+####REMOVED ARTIFACTS and TRegs since that cluster only had a few cells, suggesting artifact as well#######
+#Including clusters that wnat to be used for downstream analysis in new "QC_Clusters" object.
+QC_Clusters <- subset(integrated_vis, idents = c("Epithelial", "Stromal/ECM",
+                                                   "Macrophage", "Epithelial (proliferative)",
+                                                   "Myeloid", "Epithelial (apoptotic)",
+                                                   "T Cells", "CD8 T Cells",
+                                                   "NK Cells", "DPP4+", "DPP8+"))
+
+levels(QC_Clusters)
+
+
+
+DimPlot(QC_Clusters, reduction = "umap", label = F )
+
+#UMAP 5k downsample all cells for visualization purposes. 
+set.seed(123)
+cells_use <- sample(colnames(QC_Clusters), 5000)
+
+DimPlot(
+  QC_Clusters,
+  reduction = "umap",
+  cells = cells_use,
+  label = FALSE,
+  repel = T,
+  pt.size = 1.0
+)
+
+#Split by Treatment here to see representative UMAPs for each treatment group 
+DimPlot(QC_Clusters, reduction = "umap", label = F, pt.size = 1.0, split.by = "treatment") 
+
+
+#Subsampling by groups of interest. Our groups of interest were PBS and 701+PD1. But the other groups of interest can easily be slotted in here and examined. 
+
+set.seed(123)
+
+cells_by_treat <- split(
+  colnames(QC_Clusters),
+  QC_Clusters$treatment
+)
+
+cells_keep <- unlist(lapply(
+  cells_by_treat[c("PBS", "701+PD1")],
+  function(x) sample(x, min(5000, length(x)))
+))
+
+QC_Clusters_sub <- QC_Clusters[, cells_keep]
+
+DimPlot(
+  QC_Clusters_sub,
+  reduction = "umap",
+  split.by = "treatment",
+  pt.size = 1.0,
+  label = FALSE
+)
+
+brewer.pal.info
+
+library(scales)
+
+save.image(file ="analysis_checkpoint_5.RData")
+
+load("analysis_checkpoint_5.RData")
+
+
+# ------------------------------------------------------------------------------ 
+#8. EXPRESSION OF MARKERS AMONG ALL CELLS IN TREATMENT GROUPS OF INTEREST
+
+# 1. Get the number of clusters/groups in your object
+n_clusters <- length(unique(Idents(QC_Clusters_sub)))
+
+# 2. Generate the exact Hex codes Seurat uses
+seurat_colors <- hue_pal()(n_clusters)
+
+# Check the colors
+print(seurat_colors)
+
+DimPlot(
+  QC_Clusters_sub, 
+  reduction = "umap",
+  split.by = "treatment",
+  pt.size = 1.0,
+  label = FALSE
+)
+
+# ------------------------------------------------------------------------------ 
+#9. MARKER EXPRESSION AMONG CELLS IN TREATMENT GROUPS OF INTEREST
+#All makrers that for which expression can be examined: 
+#     "CD45", "aSMA", "CD68", "Vimentin",
+#     "NKp46", "TGFbeta1", "CD20", "CD16", "Pankeratin", "CD11b", "FN1",
+#     "CXCR3", "DPP8", "CD44", "CXCL9", "FoxP3", "CD4", "ECadherin",
+#     "PD1", "DPP4", "NK1.1", "CD8", "IL18", "PDL1", "DPP9",
+#    "F480", "GranzymeB", "Ki67", "CollagentypeI", "CD3", "CD69", "Clcasp3", "CD107a",
+#   "CXCL10","FAP","Perforin","DNA1","DNA2")
+
+
+marker <- "aSMA" #Here change the marker so it is corresponding to the one you are interested in examing. Any of the phenotype markers can be inserted. 
+
+# Ensure treatment order
+int_obj$treatment <- factor(int_obj$treatment, levels = c("PBS", "701+PD1")) #While we compared these two select groups, any group can be examined here by changing out the names.
+
+cell_types <- levels(Idents(int_obj))
+plotlist <- list()
+
+for (i in seq_along(cell_types)) {
+  
+  cells_in_type <- WhichCells(int_obj, idents = cell_types[i])
+  
+  # Pull expression + treatment
+  stat_data <- FetchData(
+    int_obj,
+    vars = c(marker, "treatment")
+  )[cells_in_type, ]
+  
+  # ---- Compute Wilcoxon + BH-adjusted p ----
+  wilcox_res <- wilcox.test(
+    stat_data[[marker]] ~ stat_data$treatment
+  )
+  
+  p_adj <- p.adjust(wilcox_res$p.value, method = "BH")
+ 
+  p.adj_capped <- pmax(p_adj, 1e-300)   # <<< ADD HERE
+ 
+  
+  
+  p_label <- paste0("p = ", signif(p.adj_capped, 3))
+  
+  # ---- Plot ----
+  p <- dittoPlot(
+    int_obj,
+    var = marker,
+    group.by = "treatment",
+    plots = c("vlnplot", "boxplot"),
+    boxplot.width = 0.6,
+    vlnplot.width = 1.0,
+    cells.use = cells_in_type
+  ) +
+    
+    # Title
+    ggtitle(paste(cell_types[i], "αSMA")) +
+    
+    # Adjusted p-value annotation
+    annotate(
+      "text",
+      x = 1.5,
+      y = 3.7,
+      label = p_label,
+      size = 7,
+      fontface = "bold"
+    ) +
+    
+    # Y-axis cutoff (does NOT affect stats)
+    coord_cartesian(ylim = c(0, 4.0)) +
+    
+    # Colors
+    scale_fill_manual(
+      values = c(
+        "PBS" = "#808080",     #Colors can be adjusted here using HEX Codes
+        "701+PD1" = "#D17905". #Colors can be adjusted here using HEX Codes
+      )
+    ) +
+    
+    # Labels
+    labs(
+      x = "Treatment",
+      y = "Relative expression"
+    ) +
+    
+    # Theme
+    theme_classic(base_size = 14) +
+    theme(
+      axis.line = element_line(size = 1),
+      axis.ticks = element_line(size = 1),
+      axis.ticks.length = unit(0.25, "cm"),
+      axis.text.x = element_text(size = 18, color = "black"),
+      axis.text.y = element_text(size = 18, color = "black"),
+      axis.title.x = element_text(size = 16, face = "bold"),
+      axis.title.y = element_text(size = 16, face = "bold"),
+      plot.title = element_text(size = 28, face = "bold", hjust = 0.5)
+    )
+  
+  plotlist[[i]] <- p
+}
+
+# View plots
+plotlist
+
+# ------------------------------------------------------------------------------ 
+#10. BARPLOT BREAKDOWN OF CELL TYPE PROPORTION 
+
+
+QC_Clusters$cellType <- Idents(QC_Clusters)
+
+unique(QC_Clusters$ImageId) # replicate ID
+
+# Subset to treatments of interest
+QC_sub <- subset(
+  QC_Clusters,
+  subset = treatment %in% c("PBS") #subset these separately based on treatment group of interest 
+)
+
+# Convert ImageId to factor and drop unused levels
+QC_sub@meta.data$ImageId <- factor(QC_sub@meta.data$ImageId)     #reorder seurat identities on a plot, levels to certain order
+QC_sub@meta.data$ImageId <- droplevels(QC_sub@meta.data$ImageId)
+
+
+# Return the plot object(s) instead of plotting immediately
+dittoBarPlot(
+  QC_sub, 
+  color.panel = seurat_colors, 
+  colors = c(8,10,11,1,6,4,3,5,9,2,7),
+  var = "cellType",
+  group.by = "ImageId",
+  split.by = "treatment")
+
+
+
+# ------------------------------------------------------------------------------
+#11. CELL TYPE PROPORTION ANALYSIS: Wilcoxon 
+#Here we compare each ROI by cell type proportion and see if there is a significant difference between treatment groups using the Wilcoxon test. 
+
+#PART 1 
+# 1. DATA PREPARATION
+
+if (!exists("QC_Clusters")) {
+  stop("Please load your Seurat object and name it 'QC_Clusters' before running.")
+}
+
+# 2. Extract metadata
+meta <- QC_Clusters@meta.data
+
+# 3. Verify columns exist
+required_cols <- c("cellType", "treatment", "ImageId")
+if (!all(required_cols %in% colnames(meta))) {
+  stop(paste("Metadata is missing one of the required columns:", paste(required_cols, collapse=", ")))
+}
+
+# 4. FILTER: Keep only specific treatment groups
+target_treatments <- c("701+PD1", "PBS")
+meta_filtered <- meta %>% 
+  filter(treatment %in% target_treatments)
+
+if (nrow(meta_filtered) == 0) {
+  stop("Filtering resulted in 0 cells. Check if treatment names '701+PD1' and 'PBS' exist in metadata.")
+}
+
+message(paste("Filtering complete. Analyzed treatments:", paste(unique(meta_filtered$treatment), collapse=", ")))
+
+# 5. Calculate Counts per Sample (ImageId) per CellType
+prop_data <- meta_filtered %>%
+  dplyr::count(ImageId, treatment, cellType, name = "n") %>%
+  group_by(ImageId, treatment) %>%
+  mutate(total = sum(n)) %>%
+  mutate(proportion = n / total) %>%
+  ungroup()
+
+# Fill in missing zeros
+# (If a sample has 0 cells of a certain type, it might be missing from the summary above)
+prop_data <- prop_data %>%
+  complete(ImageId, cellType, fill = list(n = 0, proportion = 0)) %>%
+  group_by(ImageId) %>%
+  fill(treatment, total, .direction = "downup") %>%
+  ungroup()
+
+print(head(prop_data))
+
+
+# PART 2: WILCOXON TEST WITH CORRECTION
+message("Running Wilcoxon Rank Sum Tests...")
+
+# 1. Perform pairwise comparisons
+stat_results <- prop_data %>%
+  group_by(cellType) %>%
+  wilcox_test(proportion ~ treatment) %>%
+  adjust_pvalue(method = "BH") %>%  # Benjamini-Hochberg correction
+  add_significance("p.adj")
+
+# 2. View and Save Stats
+print(stat_results)
+write.csv(stat_results, "wilcoxon_stat_results.csv", row.names = FALSE)
+
+
+#PART 3: CUSTOMIZABLE VISUALIZATION BLOCK 
+
+# 1. Ensure treatment factor order
+prop_data$treatment <- factor(prop_data$treatment, levels = c("PBS", "701+PD1"))
+
+# 2. Define custom colors
+treatment_colors <- c(
+  "PBS" = "#808080",
+  "701+PD1" = "#9878BE"
+)
+
+# 3. Unique cell types
+cell_types <- unique(prop_data$cellType)
+
+# 4. Loop through cell types and plot individually in R plotting window
+for (ct in cell_types) {
+  
+  # Subset data for this cell type
+  df_sub <- prop_data %>% filter(cellType == ct)
+  
+  # Optional: subset stats if you have precomputed p-values
+  stat_sub <- stat_results %>% filter(cellType == ct)
+  
+  # Generate the boxplot
+  p <- ggboxplot(
+    df_sub,
+    x = "treatment",
+    y = "proportion",
+    color = "treatment",
+    fill  = NA,
+    palette = treatment_colors,
+    add = "jitter",
+    size = 2,
+    add.params = list(size = 3)
+  ) +
+    # Add Wilcoxon test with custom placement
+    stat_compare_means(
+      method = "wilcox.test",
+      label = "p.format",
+      label.y = 0.015,    # adjust vertical position of p-value
+      label.x = 1.4,    # horizontal placement
+      bracket.size = 0.8,
+      tip.length = 0.03,
+      size = 8.5
+    ) +
+    # Y-axis limit
+    coord_cartesian(ylim = c(0, 0.025)) +
+    
+    # Labels
+    labs(
+      x = "Treatment",
+      y = "Proportion of Cells",
+      title = paste(ct)
+    ) +
+    
+    # Theme
+    theme_classic(base_size = 14) +
+    theme(
+      axis.line = element_line(size = 1),
+      axis.ticks = element_line(size = 1),
+      axis.ticks.length = unit(0.25, "cm"),
+      axis.text.x = element_text(size = 18, color = "black"),
+      axis.text.y = element_text(size = 18, color = "black"),
+      axis.title.x = element_text(size = 16, face = "bold"),
+      axis.title.y = element_text(size = 16, face = "bold"),
+      plot.title = element_text(size = 28, face = "bold", hjust = 0.5)
+    )
+  
+  # Display the plot in R
+  print(p)
+}
+
+# PART 4: BOXPLOT GENERATION 
+
+message("Generating Boxplots...")
+
+# 1. Define y-position for p-values automatically
+stat_results <- stat_results %>% add_xy_position(x = "treatment")
+
+plot_list <- list()
+cell_types <- unique(prop_data$cellType)
+
+for (ct in cell_types) {
+  
+  # Filter data and stats for specific cell type
+  df_sub <- prop_data %>% filter(cellType == ct)
+  stat_sub <- stat_results %>% filter(cellType == ct)
+  
+  p <- ggboxplot(
+    df_sub, 
+    x = "treatment", 
+    y = "proportion",
+    color = "treatment", 
+    palette = "npg", # changes colors 
+    add = "jitter", # Show individual sample points
+    title = paste("Proportion:", ct)
+  ) +
+    # Add p-values
+    stat_pvalue_manual(stat_sub, label = "p.adj = {p.adj}", tip.length = 0.01, hide.ns = FALSE) +
+    labs(y = "Proportion of Cells", x = "Treatment Group") +
+    theme_minimal()
+  
+  plot_list[[ct]] <- p
+}
+
+# 2. Arrange plots into a PDF
+pdf("CellType_Proportion_Boxplots.pdf", width = 8, height = 6)
+for (p in plot_list) {
+  print(p)
+}
+dev.off()
+message("Boxplots saved to 'CellType_Proportion_Boxplots.pdf'")
+
+
+# ------------------------------------------------------------------------------ 
+#12. HEATMAP GENERATION
+#This step generates a heatmap corresponding to each cluster based on key markers used to define that cluster.
+
+QC_Clusters$cellType #DONE#
+
+
+# -----------------------------
+# Expression matrix
+# -----------------------------
+dat <- as.matrix(GetAssayData(QC_Clusters, assay = "RNA", layer = "data"))
+set.seed(123)
+keep_names <- sample(colnames(dat), 15000) # sub-sample 15k cells
+
+new_markers <- c(
+  "CD45", "aSMA", "NKp46", "Pankeratin", "CD11b", "DPP8",
+  "CD44", "ECadherin", "DPP4", "NK1.1", "CD8",
+  "F480", "Ki67", "CD3", "Clcasp3", "DNA1", "DNA2"
+)
+dat_subset <- dat[new_markers, keep_names]
+
+# -----------------------------
+# Metadata
+# -----------------------------
+meta_sub <- QC_Clusters@meta.data[colnames(dat_subset), c("cellType", "TMA", "treatment")]
+meta_sub$cellType <- as.factor(meta_sub$cellType)
+meta_sub$treatment <- as.factor(meta_sub$treatment)
+meta_sub$TMA <- as.factor(meta_sub$TMA)
+
+# -----------------------------
+# Order cell types by population size
+# -----------------------------
+cell_counts <- table(meta_sub$cellType)
+cell_order <- names(sort(cell_counts, decreasing = TRUE))  # largest to smallest
+meta_sub$cellType <- factor(meta_sub$cellType, levels = cell_order)
+
+# -----------------------------
+# Prepare colors
+# -----------------------------
+cellType_colors <- setNames(
+  turbo(n = length(levels(meta_sub$cellType))),
+  levels(meta_sub$cellType)
+)
+
+origid_colors <- setNames(
+  colorRampPalette(brewer.pal(12, "Set3"))(length(levels(meta_sub$TMA))),
+  levels(meta_sub$TMA)
+)
+
+treatment_colors <- setNames(
+  magma(n = length(levels(meta_sub$treatment))),
+  levels(meta_sub$treatment)
+)
+
+# -----------------------------
+# Order columns by cell type (largest to smallest)
+# -----------------------------
+ord <- order(meta_sub$cellType)
+mat_ord <- dat_subset[, ord]
+meta_sub_ord <- meta_sub[ord, , drop = FALSE]
+
+# -----------------------------
+# Heatmap annotation
+# -----------------------------
+ha_ord <- HeatmapAnnotation(
+  df = meta_sub_ord,
+  col = list(
+    cellType  = cellType_colors,
+    orig.ident = origid_colors,
+    treatment = treatment_colors
+  )
+)
+
+# -----------------------------
+# Scale rows (markers)
+# -----------------------------
+mat_ord <- t(scale(t(mat_ord)))
+
+# -----------------------------
+# Color function for heatmap
+# -----------------------------
+col_fun_tight <- colorRamp2(
+  breaks = c(-2, 0, +2),
+  colors = c(muted("blue"), "lightgray", "red")
+)
+
+# -----------------------------
+# Draw heatmap
+# -----------------------------
+pdf(file = "cellType_heatmap_ordered.pdf")
+Heatmap(
+  mat_ord,
+  col = col_fun_tight,
+  name = "Z-score",
+  cluster_rows = FALSE,
+  cluster_columns = FALSE,
+  show_row_names = TRUE,
+  show_column_names = FALSE,
+  top_annotation = ha_ord, 
+  height = unit(4, "in"), 
+  width = unit(4, "in"), 
+  use_raster = F
+)
+dev.off()
+
+
+
+
