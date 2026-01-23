@@ -1,0 +1,504 @@
+Steinbock Pipeline Analysis for Mouse IMC Data
+This pipeline was run using the Steinbeck docker using Steinbeck 0.16.1 on a linux interface. 
+Make sure the correct folders and labels are used and the data is categorized correctly so that Steinbock knows where to pull data from. TMA and associated txt files need to be in appropriate folders. 
+
+The first step is setting the Steinbeck alias to the directory where your data will be. Our directory was set to: /data/IMC_Analysis_Steinbock/Raw_Data/:/Raw_Data and is used throughout as an example. 
+
+Prior to Step 3, return to the Panel generated in Step 1 and make sure you assign the markers you want DeepCell to use. 
+For this analysis, Y89-CD45, Nd143-Vimentin, Nd148-Pankeratin, and Gd158-ECadherin were used for Deepcell (assigned value of 2). 
+DNA1 and DNA2 were assigned a value of 1 and used as DNA markers. 
+Also make sure marker names avoid spaces and - since these will not be recognized by Deepcell. 
+
+
+We first set the Steinbock alias: 
+alias steinbock="sudo docker run -v /data/IMC_Analysis_Steinbock/Raw_Data/:/Raw_Data -u $(id -u):$(id -g) --network host -v /tmp/.X11-unix:/tmp/.X11-unix -e DISPLAY ghcr.io/bodenmillergroup/steinbock:0.16.1"
+
+
+STEP 1 (PREPROCESS)
+	
+# 1A
+steinbock preprocess imc panel \
+	--mcd /Raw_Data/1A/ \
+	--txt /Raw_Data/1A/ \
+	-o /Raw_Data/1A/panel.csv \
+	-v INFO
+	
+# 1B
+steinbock preprocess imc panel \
+	--mcd /Raw_Data/1B/ \
+	--txt /Raw_Data/1B/ \
+	-o /Raw_Data/1B/panel.csv \
+	-v INFO
+	
+# 2A
+steinbock preprocess imc panel \
+	--mcd /Raw_Data/2A/ \
+	--txt /Raw_Data/2A/ \
+	-o /Raw_Data/2A/panel.csv \
+	-v INFO
+	
+# 2B
+steinbock preprocess imc panel \
+	--mcd /Raw_Data/2B/ \
+	--txt /Raw_Data/2B/ \
+	-o /Raw_Data/2B/panel.csv \
+	-v INFO
+	
+# 3A
+steinbock preprocess imc panel \
+	--mcd /Raw_Data/3A/ \
+	--txt /Raw_Data/3A/ \
+	-o /Raw_Data/3A/panel.csv \
+	-v INFO
+	
+# 3B
+steinbock preprocess imc panel \
+	--mcd /Raw_Data/3B/ \
+	--txt /Raw_Data/3B/ \
+	-o /Raw_Data/3B/panel.csv \
+	-v INFO
+	
+STEP 2 (PREPROCESS HPF 50)
+mkdir /data/IMC_Analysis_Steinbock/Raw_Data/1A/img   # Repeat each time and change out the folder for each TMA 
+
+# 1A
+steinbock preprocess imc images \
+	--hpf 50 \
+	--mcd /Raw_Data/1A/ \
+	--txt /Raw_Data/1A/ \
+	--panel /Raw_Data/1A/panel.csv \
+	--imgout /Raw_Data/1A/img \
+	--infoout /Raw_Data/1A/images.csv \
+	--verbosity INFO
+	
+# 1B
+steinbock preprocess imc images \
+	--hpf 50 \
+	--mcd /Raw_Data/1B/ \
+	--txt /Raw_Data/1B/ \
+	--panel /Raw_Data/1B/panel.csv \
+	--imgout /Raw_Data/1B/img \
+	--infoout /Raw_Data/1B/images.csv \
+	--verbosity INFO
+
+# 2A
+steinbock preprocess imc images \
+	--hpf 50 \
+	--mcd /Raw_Data/2A/ \
+	--txt /Raw_Data/2A/ \
+	--panel /Raw_Data/2A/panel.csv \
+	--imgout /Raw_Data/2A/img \
+	--infoout /Raw_Data/2A/images.csv \
+	--verbosity INFO
+	
+#2B
+steinbock preprocess imc images \
+	--hpf 50 \
+	--mcd /Raw_Data/2B/ \
+	--txt /Raw_Data/2B/ \
+	--panel /Raw_Data/2B/panel.csv \
+	--imgout /Raw_Data/2B/img \
+	--infoout /Raw_Data/2B/images.csv \
+	--verbosity INFO
+	
+#3A
+steinbock preprocess imc images \
+	--hpf 50 \
+	--mcd /Raw_Data/3A/ \
+	--txt /Raw_Data/3A/ \
+	--panel /Raw_Data/3A/panel.csv \
+	--imgout /Raw_Data/3A/img \
+	--infoout /Raw_Data/3A/images.csv \
+	--verbosity INFO
+	
+#3B
+steinbock preprocess imc images \
+	--hpf 50 \
+	--mcd /Raw_Data/3B/ \
+	--txt /Raw_Data/3B/ \
+	--panel /Raw_Data/3B/panel.csv \
+	--imgout /Raw_Data/3B/img \
+	--infoout /Raw_Data/3B/images.csv \
+	--verbosity INFO
+	
+	
+STEP 3 (RUN STEINBOCK)
+
+mkdir /data/IMC_Analysis_Steinbock/Raw_Data/1A/masks
+Make sure to go into the panel and assign the markers you want DeepCell to use
+
+
+steinbock segment deepcell --minmax \
+	--app mesmer \
+	--img /Raw_Data/1A \
+	--panel /Raw_Data/1A/panel.csv \
+	--aggr mean \
+	--type whole-cell \
+	-o /Raw_Data/1A/masks \
+	-v INFO	
+	
+mkdir /data/IMC_Analysis_Steinbock/Raw_Data/1B/masks
+Make sure to go into the panel and assign the markers you want DeepCell to use
+
+
+steinbock segment deepcell --minmax \
+	--app mesmer \
+	--img /Raw_Data/1B \
+	--panel /Raw_Data/1B/panel.csv \
+	--aggr mean \
+	--type whole-cell \
+	-o /Raw_Data/1B/masks \
+	-v INFO	
+	
+mkdir /data/IMC_Analysis_Steinbock/Raw_Data/2A/masks
+Make sure to go into the panel and assign the markers you want DeepCell to use
+
+
+steinbock segment deepcell --minmax \
+	--app mesmer \
+	--img /Raw_Data/2A \
+	--panel /Raw_Data/2A/panel.csv \
+	--aggr mean \
+	--type whole-cell \
+	-o /Raw_Data/2A/masks \
+	-v INFO	
+	
+mkdir /data/IMC_Analysis_Steinbock/Raw_Data/2B/masks
+#Make sure to go into the panel and assign the markers you want DeepCell to use
+
+
+steinbock segment deepcell --minmax \
+	--app mesmer \
+	--img /Raw_Data/2B \
+	--panel /Raw_Data/2B/panel.csv \
+	--aggr mean \
+	--type whole-cell \
+	-o /Raw_Data/2B/masks \
+	-v INFO	
+
+mkdir /data/IMC_Analysis_Steinbock/Raw_Data/3A/masks
+#Make sure to go into the panel and assign the markers you want DeepCell to use
+
+
+steinbock segment deepcell --minmax \
+	--app mesmer \
+	--img /Raw_Data/3A \
+	--panel /Raw_Data/3A/panel.csv \
+	--aggr mean \
+	--type whole-cell \
+	-o /Raw_Data/3A/masks \
+	-v INFO	
+
+mkdir /data/IMC_Analysis_Steinbock/Raw_Data/3B/masks
+#Make sure to go into the panel and assign the markers you want DeepCell to use
+
+
+steinbock segment deepcell --minmax \
+	--app mesmer \
+	--img /Raw_Data/3B \
+	--panel /Raw_Data/3B/panel.csv \
+	--aggr mean \
+	--type whole-cell \
+	-o /Raw_Data/3B/masks \
+	-v INFO	
+
+
+
+
+
+
+	
+STEP 4 (INTENSITIES)
+
+
+
+
+
+
+
+mkdir /data/IMC_Analysis_Steinbock/Raw_Data/1A/intensities
+steinbock measure intensities \
+	--img /Raw_Data/1A \
+	--masks /Raw_Data/1A/masks \
+	--panel /Raw_Data/1A/panel.csv \
+	--aggr mean \
+	-o /Raw_Data/1A/intensities \
+	-v INFO 
+
+mkdir /data/IMC_Analysis_Steinbock/Raw_Data/1B/intensities
+steinbock measure intensities \
+	--img /Raw_Data/1B \
+	--masks /Raw_Data/1B/masks \
+	--panel /Raw_Data/1B/panel.csv \
+	--aggr mean \
+	-o /Raw_Data/1B/intensities \
+	-v INFO 
+	
+mkdir /data/IMC_Analysis_Steinbock/Raw_Data/2A/intensities
+steinbock measure intensities \
+	--img /Raw_Data/2A \
+	--masks /Raw_Data/2A/masks \
+	--panel /Raw_Data/2A/panel.csv \
+	--aggr mean \
+	-o /Raw_Data/2A/intensities \
+	-v INFO 
+
+mkdir /data/IMC_Analysis_Steinbock/Raw_Data/2B/intensities
+steinbock measure intensities \
+	--img /Raw_Data/2B \
+	--masks /Raw_Data/2B/masks \
+	--panel /Raw_Data/2B/panel.csv \
+	--aggr mean \
+	-o /Raw_Data/2B/intensities \
+	-v INFO 
+	
+mkdir /data/IMC_Analysis_Steinbock/Raw_Data/3A/intensities
+steinbock measure intensities \
+	--img /Raw_Data/3A \
+	--masks /Raw_Data/3A/masks \
+	--panel /Raw_Data/3A/panel.csv \
+	--aggr mean \
+	-o /Raw_Data/3A/intensities \
+	-v INFO 
+
+mkdir /data/IMC_Analysis_Steinbock/Raw_Data/3B/intensities
+steinbock measure intensities \
+	--img /Raw_Data/3B \
+	--masks /Raw_Data/3B/masks \
+	--panel /Raw_Data/3B/panel.csv \
+	--aggr mean \
+	-o /Raw_Data/3B/intensities \
+	-v INFO 
+
+
+
+
+STEP 5 (REGION PROPS)
+
+
+
+
+mkdir /data/IMC_Analysis_Steinbock/Raw_Data/1A/regionprops 
+steinbock measure regionprops \
+	--img /Raw_Data/1A \
+	--masks /Raw_Data/1A/masks \
+	-o /Raw_Data/1A/regionprops \
+	-v INFO 
+
+mkdir /data/IMC_Analysis_Steinbock/Raw_Data/1B/regionprops 
+steinbock measure regionprops \
+	--img /Raw_Data/1B \
+	--masks /Raw_Data/1B/masks \
+	-o /Raw_Data/1B/regionprops \
+	-v INFO 
+	
+mkdir /data/IMC_Analysis_Steinbock/Raw_Data/2A/regionprops 
+steinbock measure regionprops \
+	--img /Raw_Data/2A \
+	--masks /Raw_Data/2A/masks \
+	-o /Raw_Data/2A/regionprops \
+	-v INFO 
+	
+mkdir /data/IMC_Analysis_Steinbock/Raw_Data/2B/regionprops 
+steinbock measure regionprops \
+	--img /Raw_Data/2B \
+	--masks /Raw_Data/2B/masks \
+	-o /Raw_Data/2B/regionprops \
+	-v INFO 
+	
+mkdir /data/IMC_Analysis_Steinbock/Raw_Data/3A/regionprops 
+steinbock measure regionprops \
+	--img /Raw_Data/3A \
+	--masks /Raw_Data/3A/masks \
+	-o /Raw_Data/3A/regionprops \
+	-v INFO 	
+
+mkdir /data/IMC_Analysis_Steinbock/Raw_Data/3B/regionprops 
+steinbock measure regionprops \
+	--img /Raw_Data/3B \
+	--masks /Raw_Data/3B/masks \
+	-o /Raw_Data/3B/regionprops \
+	-v INFO 	
+	
+	
+	
+	
+STEP 6 (NEIGHBORS)
+
+
+
+
+mkdir /data/IMC_Analysis_Steinbock/Raw_Data/1A/neighbors 
+
+# thresholding on distances between object centroids
+steinbock measure neighbors \
+	--masks /Raw_Data/1A/masks \
+	--type centroids \
+	--dmax 15 \
+	-o /Raw_Data/1A/neighbors \
+	-v INFO
+
+# construct k-nearest neighbor (kNN) graphs based on object centroid distances
+steinbock measure neighbors \
+	--masks  /Raw_Data/1A/masks \
+        --type centroids \
+        --kmax 5 \
+        -o /Raw_Data/1A/neighbors \
+        -v INFO 
+        
+
+
+mkdir /data/IMC_Analysis_Steinbock/Raw_Data/1B/neighbors 
+
+# thresholding on distances between object centroids
+steinbock measure neighbors \
+	--masks /Raw_Data/1B/masks \
+	--type centroids \
+	--dmax 15 \
+	-o /Raw_Data/1B/neighbors \
+	-v INFO
+
+# construct k-nearest neighbor (kNN) graphs based on object centroid distances
+steinbock measure neighbors \
+	--masks  /Raw_Data/1B/masks \
+        --type centroids \
+        --kmax 5 \
+        -o /Raw_Data/1B/neighbors \
+        -v INFO   
+        
+
+
+mkdir /data/IMC_Analysis_Steinbock/Raw_Data/2A/neighbors 
+
+# thresholding on distances between object centroids
+steinbock measure neighbors \
+	--masks /Raw_Data/2A/masks \
+	--type centroids \
+	--dmax 15 \
+	-o /Raw_Data/2A/neighbors \
+	-v INFO
+
+# construct k-nearest neighbor (kNN) graphs based on object centroid distances
+steinbock measure neighbors \
+	--masks  /Raw_Data/2A/masks \
+        --type centroids \
+        --kmax 5 \
+        -o /Raw_Data/2A/neighbors \
+        -v INFO  
+        
+
+
+mkdir /data/IMC_Analysis_Steinbock/Raw_Data/2B/neighbors 
+
+# thresholding on distances between object centroids
+steinbock measure neighbors \
+	--masks /Raw_Data/2B/masks \
+	--type centroids \
+	--dmax 15 \
+	-o /Raw_Data/2B/neighbors \
+	-v INFO
+
+# construct k-nearest neighbor (kNN) graphs based on object centroid distances
+steinbock measure neighbors \
+	--masks  /Raw_Data/2B/masks \
+        --type centroids \
+        --kmax 5 \
+        -o /Raw_Data/2B/neighbors \
+        -v INFO        
+
+
+
+mkdir /data/IMC_Analysis_Steinbock/Raw_Data/3A/neighbors 
+
+# thresholding on distances between object centroids
+steinbock measure neighbors \
+	--masks /Raw_Data/3A/masks \
+	--type centroids \
+	--dmax 15 \
+	-o /Raw_Data/3A/neighbors \
+	-v INFO
+
+# construct k-nearest neighbor (kNN) graphs based on object centroid distances
+steinbock measure neighbors \
+	--masks  /Raw_Data/3A/masks \
+        --type centroids \
+        --kmax 5 \
+        -o /Raw_Data/3A/neighbors \
+        -v INFO   
+
+
+
+mkdir /data/IMC_Analysis_Steinbock/Raw_Data/3B/neighbors 
+
+# thresholding on distances between object centroids
+steinbock measure neighbors \
+	--masks /Raw_Data/3B/masks \
+	--type centroids \
+	--dmax 15 \
+	-o /Raw_Data/3B/neighbors \
+	-v INFO
+
+# construct k-nearest neighbor (kNN) graphs based on object centroid distances
+steinbock measure neighbors \
+	--masks  /Raw_Data/3B/masks \
+        --type centroids \
+        --kmax 5 \
+        -o /Raw_Data/3B/neighbors \
+        -v INFO  
+
+
+
+
+
+
+
+STEP 7 (CSV EXPORT) #This data will be imported into R and used for downstream analysis. 
+
+
+1A 
+steinbock export csv \
+    "/Raw_Data/1A/intensities" \
+    "/Raw_Data/1A/regionprops" \
+    --concat \
+    -o "/Raw_Data/1A/1A_objects.csv" \
+    -v INFO   
+    
+1B
+steinbock export csv \
+    "/Raw_Data/1B/intensities" \
+    "/Raw_Data/1B/regionprops" \
+    --concat \
+    -o "/Raw_Data/1B/1B_objects.csv" \
+    -v INFO  
+    
+2A
+steinbock export csv \
+    "/Raw_Data/2A/intensities" \
+    "/Raw_Data/2A/regionprops" \
+    --concat \
+    -o "/Raw_Data/2A/2A_objects.csv" \
+    -v INFO  
+    
+2B
+steinbock export csv \
+    "/Raw_Data/2B/intensities" \
+    "/Raw_Data/2B/regionprops" \
+    --concat \
+    -o "/Raw_Data/2B/2B_objects.csv" \
+    -v INFO 
+    
+3A
+steinbock export csv \
+    "/Raw_Data/3A/intensities" \
+    "/Raw_Data/3A/regionprops" \
+    --concat \
+    -o "/Raw_Data/3A/3A_objects.csv" \
+    -v INFO  
+    
+3B
+steinbock export csv \
+    "/Raw_Data/3B/intensities" \
+    "/Raw_Data/3B/regionprops" \
+    --concat \
+    -o "/Raw_Data/3B/3B_objects.csv" \
+    -v INFO 
